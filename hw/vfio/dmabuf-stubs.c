@@ -9,15 +9,22 @@
 #include "qemu/iov.h"
 #include "hw/vfio/vfio-device.h"
 
-int vfio_device_create_dmabuf_fd(struct iovec *iov, unsigned int iov_cnt,
-                                 Error **errp)
+VFIODevice *vfio_device_iov_resolve(struct iovec *iov, unsigned int iov_cnt,
+                                    Error **errp)
 {
     error_setg(errp, "VFIO dmabuf support is not enabled");
-    return VFIO_DMABUF_CREATE_ERR_UNSPEC;
+    return NULL;
 }
 
-void *vfio_device_mmap_dmabuf(struct iovec *iov, unsigned int iov_cnt,
-                              Error **errp)
+int vfio_device_create_dmabuf_fd(VFIODevice *vbasedev, struct iovec *iov,
+                                 unsigned int iov_cnt, Error **errp)
+{
+    error_setg(errp, "VFIO dmabuf support is not enabled");
+    return -ENOTSUP;
+}
+
+void *vfio_device_mmap_dmabuf(VFIODevice *vbasedev, struct iovec *iov,
+                              unsigned int iov_cnt, Error **errp)
 {
     error_setg(errp, "VFIO mmap dmabuf support is not enabled");
     return NULL;

@@ -672,7 +672,7 @@ static VFIODeviceIOOps vfio_device_io_ops_ioctl = {
 
 /*
  * This helper looks up the VFIODevice corresponding to the given iov. It
- * can be useful to determinine if a buffer (represented by the iov) belongs
+ * can be useful to determine if a buffer (represented by the iov) belongs
  * to a VFIO device or not. This is mainly invoked when external components
  * such as virtio-gpu request creation of dmabuf fds for buffers that may
  * belong to a VFIO device.
@@ -680,25 +680,25 @@ static VFIODeviceIOOps vfio_device_io_ops_ioctl = {
 static bool vfio_device_lookup(struct iovec *iov, VFIODevice **vbasedevp,
                                RAMBlock **first_rbp, Error **errp)
 {
-    VFIODevice *vbasedev;
     RAMBlock *first_rb;
+    VFIORegion *region;
     ram_addr_t offset;
 
     first_rb = qemu_ram_block_from_host(iov[0].iov_base, false, &offset);
     if (!first_rb) {
-        error_setg(errp, "Could not find first ramblock\n");
+        error_setg(errp, "Could not find first ramblock");
+        return false;
+    }
+
+    region = vfio_get_region_from_mr(first_rb->mr);
+    if (!region) {
+        error_setg(errp, "Memory does not belong to a VFIO device");
         return false;
     }
 
     *first_rbp = first_rb;
-    QLIST_FOREACH(vbasedev, &vfio_device_list, next) {
-        if (vbasedev->dev == first_rb->mr->dev) {
-            *vbasedevp = vbasedev;
-            return true;
-        }
-    }
-    error_setg(errp, "No VFIO device found to create dmabuf from\n");
-    return false;
+    *vbasedevp = region->vbasedev;
+    return true;
 }
 
 /*
@@ -707,43 +707,70 @@ static bool vfio_device_lookup(struct iovec *iov, VFIODevice **vbasedevp,
  * same as the first_rb passed in. This is to ensure that all addresses
  * in the iov belong to the same region.
  */
-static bool vfio_region_lookup(void *addr, VFIORegion **regionp,
-                               RAMBlock *first_rb, ram_addr_t *offsetp,
-                               Error **errp)
+static bool vfio_region_lookup(void *addr, VFIODevice *vbasedev,
+                               VFIORegion **regionp, RAMBlock *first_rb,
+                               ram_addr_t *offsetp, Error **errp)
 {
     VFIORegion *region;
     RAMBlock *rb;
 
     rb = qemu_ram_block_from_host(addr, false, offsetp);
     if (!rb || rb != first_rb) {
-        error_setg(errp, "Dmabuf segments must belong to the same region\n");
+        error_setg(errp, "Dmabuf segments must belong to the same region");
         return false;
     }
 
     region = vfio_get_region_from_mr(rb->mr);
-    if (region) {
+    if (region && region->vbasedev == vbasedev) {
         *regionp = region;
         return true;
     }
-    error_setg(errp, "Could not find valid region for dmabuf segment\n");
+    error_setg(errp, "Could not find valid region for dmabuf segment");
     return false;
 }
 
-int vfio_device_create_dmabuf_fd(struct iovec *iov, unsigned int iov_cnt,
-                                 Error **errp)
+VFIODevice *vfio_device_iov_resolve(struct iovec *iov, unsigned int iov_cnt,
+                                    Error **errp)
+{
+    VFIODevice *vbasedev;
+    RAMBlock *first_rb;
+    int i;
+
+    if (!vfio_device_lookup(iov, &vbasedev, &first_rb, errp)) {
+        return NULL;
+    }
+
+    for (i = 0; i < iov_cnt; i++) {
+        VFIORegion *region;
+        ram_addr_t offset;
+
+        if (!vfio_region_lookup(iov[i].iov_base, vbasedev, &region,
+                                first_rb, &offset, errp)) {
+            return NULL;
+        }
+    }
+
+    return vbasedev;
+}
+
+int vfio_device_create_dmabuf_fd(VFIODevice *vbasedev, struct iovec *iov,
+                                 unsigned int iov_cnt, Error **errp)
 {
     g_autofree struct vfio_device_feature *feature = NULL;
     struct vfio_device_feature_dma_buf *dma_buf;
-    RAMBlock *first_rb = NULL;
-    VFIODevice *vbasedev;
+    RAMBlock *first_rb;
     VFIORegion *region;
     ram_addr_t offset;
     size_t argsz;
     int i, ret;
 
-    if (!vfio_device_lookup(iov, &vbasedev, &first_rb, errp)) {
-        return VFIO_DMABUF_CREATE_ERR_INVALID_IOV;
-    }
+    /*
+     * The buffer is expected to have been resolved with by the caller
+     * vfio_device_iov_resolve(). The lookups below cannot fail, so
+     * use &error_abort.
+     */
+    first_rb = qemu_ram_block_from_host(iov[0].iov_base, false, &offset);
+    g_assert(first_rb);
 
     argsz = sizeof(*feature) + sizeof (*dma_buf) +
             sizeof(struct vfio_region_dma_range) * iov_cnt;
@@ -755,10 +782,8 @@ int vfio_device_create_dmabuf_fd(struct iovec *iov, unsigned int iov_cnt,
     dma_buf = (struct vfio_device_feature_dma_buf *)feature->data;
 
     for (i = 0; i < iov_cnt; i++) {
-        if (!vfio_region_lookup(iov[i].iov_base, &region,
-                                first_rb, &offset, errp)) {
-            return VFIO_DMABUF_CREATE_ERR_INVALID_IOV;
-        }
+        vfio_region_lookup(iov[i].iov_base, vbasedev, &region,
+                           first_rb, &offset, &error_abort);
 
         dma_buf->region_index = region->nr;
         dma_buf->dma_ranges[i].offset = offset;
@@ -772,26 +797,28 @@ int vfio_device_create_dmabuf_fd(struct iovec *iov, unsigned int iov_cnt,
     if (ret < 0) {
         error_setg_errno(errp, -ret,
                          "Could not create dmabuf fd via VFIO device");
-        return VFIO_DMABUF_CREATE_ERR_UNSPEC;
+        return ret;
     }
     return ret;
 }
 
-void *vfio_device_mmap_dmabuf(struct iovec *iov, unsigned int iov_cnt,
-                              Error **errp)
+void *vfio_device_mmap_dmabuf(VFIODevice *vbasedev, struct iovec *iov,
+                              unsigned int iov_cnt, Error **errp)
 {
     size_t total_size = iov_size(iov, iov_cnt);
     struct vfio_region_info *info = NULL;
     ram_addr_t offset, len = 0;
-    VFIODevice *vbasedev;
     VFIORegion *region;
     RAMBlock *first_rb;
     void *map, *submap;
     int i;
 
-    if (!vfio_device_lookup(iov, &vbasedev, &first_rb, errp)) {
-        return NULL;
-    }
+    /*
+     * The buffer was resolved by vfio_device_iov_resolve(), see
+     * vfio_device_create_dmabuf_fd().
+     */
+    first_rb = qemu_ram_block_from_host(iov[0].iov_base, false, &offset);
+    g_assert(first_rb);
 
     /*
      * We first reserve a contiguous chunk of address space for the entire
@@ -805,13 +832,11 @@ void *vfio_device_mmap_dmabuf(struct iovec *iov, unsigned int iov_cnt,
     }
 
     for (i = 0; i < iov_cnt; i++) {
-        if (!vfio_region_lookup(iov[i].iov_base, &region,
-                                first_rb, &offset, errp)) {
-            goto err;
-        }
+        vfio_region_lookup(iov[i].iov_base, vbasedev, &region,
+                           first_rb, &offset, &error_abort);
 
         if (vfio_device_get_region_info(vbasedev, region->nr, &info)) {
-            error_setg(errp, "Cannot find region info for dmabuf segment\n");
+            error_setg(errp, "Cannot find region info for dmabuf segment");
             goto err;
         }
 
@@ -819,7 +844,7 @@ void *vfio_device_mmap_dmabuf(struct iovec *iov, unsigned int iov_cnt,
                       MAP_SHARED | MAP_FIXED, vbasedev->fd,
                       info->offset + offset);
         if (submap == MAP_FAILED) {
-            error_setg_errno(errp, errno, "Could not mmap dmabuf segment\n");
+            error_setg_errno(errp, errno, "Could not mmap dmabuf segment");
             goto err;
         }
         len += iov[i].iov_len;
@@ -830,4 +855,3 @@ err:
     error_prepend(errp, "VFIO dmabuf mmap failed: ");
     return NULL;
 }
-

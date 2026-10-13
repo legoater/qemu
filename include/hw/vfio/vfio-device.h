@@ -41,13 +41,6 @@ enum {
     VFIO_DEVICE_TYPE_AP = 3,
 };
 
-enum {
-    /* The Guest passed addresses stored in IOV are invalid */
-    VFIO_DMABUF_CREATE_ERR_INVALID_IOV = -1,
-    /* Guest or Host may be at fault for this type of error */
-    VFIO_DMABUF_CREATE_ERR_UNSPEC = -2,
-};
-
 typedef struct VFIODeviceOps VFIODeviceOps;
 typedef struct VFIODeviceIOOps VFIODeviceIOOps;
 typedef struct VFIOMigration VFIOMigration;
@@ -331,36 +324,56 @@ bool vfio_device_has_region_cap(VFIODevice *vbasedev, int region, uint16_t cap_t
 int vfio_device_get_irq_info(VFIODevice *vbasedev, int index,
                                 struct vfio_irq_info *info);
 
+#endif
+
 /**
- * Create a dmabuf fd by first translating the addresses in the
- * iovec array into VFIO region offsets and then invoking the
- * VFIO_DEVICE_FEATURE_DMA_BUF feature.
+ * Check if the addresses stored in the iovec array are mappings
+ * of regions of a VFIO device.
  *
  * @iov: array of iovec entries associated with a buffer
  * @iov_cnt: number of entries in the iovec array
  * @errp: pointer to Error*, to store an error if it happens.
  *
- * Returns the created dmabuf fd or either VFIO_DMABUF_CREATE_ERR_UNSPEC
- * or VFIO_DMABUF_CREATE_ERR_INVALID_IOV on error.
+ * Returns the VFIODevice owning the buffer if so, NULL
+ * otherwise.
  */
-int vfio_device_create_dmabuf_fd(struct iovec *iov, unsigned int iov_cnt,
-                                 Error **errp);
+VFIODevice *vfio_device_iov_resolve(struct iovec *iov,
+                                    unsigned int iov_cnt, Error **errp);
 
 /**
- * Mmap a dmabuf by first translating the addresses in the iovec
- * array into VFIO region offsets and then creating a placeholder
- * mapping that would be replaced later with mappings that
- * correspond to the dmabuf segments.
+ * Create a dmabuf fd for a buffer checked with
+ * vfio_device_iov_resolve(), translating each iovec entry into a
+ * VFIO region offset for the VFIO_DEVICE_FEATURE_DMA_BUF
+ * feature. Aborts QEMU if the buffer was not checked first.
  *
+ * @vbasedev: #VFIODevice associated with the buffer
+ * @iov: array of iovec entries associated with a buffer
+ * @iov_cnt: number of entries in the iovec array
+ * @errp: pointer to Error*, to store an error if it happens.
+ *
+ * Returns the dmabuf fd (>= 0) on success, or a negative errno:
+ *  - -ENOTSUP: VFIO not compiled in
+ *  - other negative errno from the kernel VFIO ioctl
+ */
+int vfio_device_create_dmabuf_fd(VFIODevice *vbasedev, struct iovec *iov,
+                                 unsigned int iov_cnt, Error **errp);
+
+/**
+ * Map the dmabuf of a buffer checked with
+ * vfio_device_iov_resolve() into a single contiguous mapping,
+ * one segment per iovec entry, at consecutive offsets.
+ *
+ * @vbasedev: #VFIODevice associated with the buffer
  * @iov: array of iovec entries associated with the dmabuf
  * @iov_cnt: number of entries in the iovec array
  * @errp: pointer to Error*, to store an error if it happens.
  *
- * Returns the mapped pointer on success and NULL on error.
+ * Returns the mapped pointer on success and NULL on error. The
+ * caller must munmap() it with the total size of the buffer.
  */
-void *vfio_device_mmap_dmabuf(struct iovec *iov, unsigned int iov_cnt,
-                              Error **errp);
-#endif
+void *vfio_device_mmap_dmabuf(VFIODevice *vbasedev, struct iovec *iov,
+                              unsigned int iov_cnt, Error **errp);
+
 
 /* Returns 0 on success, or a negative errno. */
 bool vfio_device_get_name(VFIODevice *vbasedev, Error **errp);
@@ -371,4 +384,5 @@ void vfio_device_init(VFIODevice *vbasedev, int type, VFIODeviceOps *ops,
 int vfio_device_get_aw_bits(VFIODevice *vdev);
 
 void vfio_kvm_device_close(void);
+
 #endif /* HW_VFIO_VFIO_DEVICE_H */
