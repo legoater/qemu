@@ -437,15 +437,6 @@ bool vfio_device_hiod_create_and_realize(VFIODevice *vbasedev,
     return true;
 }
 
-VFIODevice *vfio_get_vfio_device(Object *obj)
-{
-    if (object_dynamic_cast(obj, TYPE_VFIO_PCI)) {
-        return &VFIO_PCI_DEVICE(obj)->vbasedev;
-    } else {
-        return NULL;
-    }
-}
-
 bool vfio_device_attach_by_iommu_type(const char *iommu_type, char *name,
                                       VFIODevice *vbasedev, AddressSpace *as,
                                       Error **errp)
