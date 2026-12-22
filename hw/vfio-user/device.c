@@ -623,7 +623,7 @@ static int vfio_user_device_io_setup_sparse_mmaps(VFIORegion *region,
         region->mmaps[i].offset = area->offset;
         region->mmaps[i].fd_offset = area->fd_offset;
         region->mmaps[i].size = area->size;
-        region->mmaps[i].fd = user_fds->fds[area->fd_index];
+        region->mmaps[i].mmap_fd = user_fds->fds[area->fd_index];
     }
 
     region->nr_mmaps = sparse_fds->nr_areas;

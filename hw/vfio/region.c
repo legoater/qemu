@@ -189,7 +189,7 @@ int vfio_region_setup_sparse_mmaps(VFIORegion *region,
                                             sparse->areas[i].size - 1);
             region->mmaps[j].offset = sparse->areas[i].offset;
             region->mmaps[j].size = sparse->areas[i].size;
-            region->mmaps[j].fd = -1;
+            region->mmaps[j].mmap_fd = -1;
             region->mmaps[j].fd_offset = region->fd_offset +
                                          sparse->areas[i].offset;
             j++;
@@ -279,7 +279,7 @@ int vfio_region_setup(Object *obj, VFIODevice *vbasedev, VFIORegion *region,
                 region->mmaps = g_new0(VFIOMmap, region->nr_mmaps);
                 region->mmaps[0].offset = 0;
                 region->mmaps[0].size = region->size;
-                region->mmaps[0].fd = -1;
+                region->mmaps[0].mmap_fd = -1;
                 region->mmaps[0].fd_offset = region->fd_offset;
             } else if (ret) {
                 return ret;
@@ -423,7 +423,7 @@ int vfio_region_mmap(VFIORegion *region)
      * offsets being in ascending order.
      */
     for (i = 0; i < region->nr_mmaps; i++) {
-        int fd = region->mmaps[i].fd;
+        int fd = region->mmaps[i].mmap_fd;
 
         if (fd < 0) {
             fd = vfio_device_get_region_fd(region->vbasedev, region->nr);

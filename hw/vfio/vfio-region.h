@@ -16,8 +16,8 @@ typedef struct VFIOMmap {
     void *mmap;
     off_t offset;       /* offset within the region */
     size_t size;
-    int fd;             /* per-mmap fd, or -1 to use the region fd */
-    uint64_t fd_offset; /* offset within fd for the mmap call */
+    int mmap_fd;        /* fd for the mmap call, or -1 to use the region fd */
+    uint64_t fd_offset; /* offset within mmap_fd for the mmap call */
 } VFIOMmap;
 
 typedef struct VFIODevice VFIODevice;
