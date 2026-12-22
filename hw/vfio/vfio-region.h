@@ -32,6 +32,7 @@ typedef struct VFIORegion {
     VFIOMmap *mmaps;
     uint8_t nr; /* cache the region number for debug */
     bool post_wr; /* writes can be posted */
+    int dmabuf_fd; /* dma-buf fd exported for this BAR, or -1 */
 } VFIORegion;
 
 

@@ -262,6 +262,7 @@ int vfio_region_setup(Object *obj, VFIODevice *vbasedev, VFIORegion *region,
     region->fd_offset = info->offset;
     region->nr = index;
     region->post_wr = false;
+    region->dmabuf_fd = -1;
 
     if (region->size) {
         region->mem = g_new0(MemoryRegion, 1);
@@ -348,6 +349,9 @@ static bool vfio_region_create_dma_buf(VFIORegion *region, Error **errp)
                          memory_region_name(region->mem));
         return false;
     }
+
+    /* The region owns the fd from now on; closed in vfio_region_finalize */
+    region->dmabuf_fd = ret;
 
     /* Assign the dmabuf fd to associated RAMBlock */
     for (i = 0; i < region->nr_mmaps; i++) {
@@ -515,6 +519,16 @@ void vfio_region_finalize(VFIORegion *region)
 
     if (!region->mem) {
         return;
+    }
+
+    /*
+     * The fd survives BAR unmap/remap cycles (guest IOMMU remaps,
+     * CPR) and is shared by all of the region's sparse mmap areas,
+     * so it is closed once here, not per area.
+     */
+    if (region->dmabuf_fd >= 0) {
+        close(region->dmabuf_fd);
+        region->dmabuf_fd = -1;
     }
 
     for (i = 0; i < region->nr_mmaps; i++) {
