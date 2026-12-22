@@ -93,6 +93,18 @@ int vfio_container_dma_unmap(VFIOContainer *bcontainer,
     return vioc->dma_unmap(bcontainer, iova, size, iotlb, unmap_all);
 }
 
+bool vfio_container_can_import_dmabuf(const VFIOContainer *bcontainer)
+{
+    return VFIO_IOMMU_GET_CLASS(bcontainer)->capabilities &
+        VFIO_IOMMU_CAP_IMPORT_DMABUF;
+}
+
+bool vfio_container_can_map_mmio(const VFIOContainer *bcontainer)
+{
+    return VFIO_IOMMU_GET_CLASS(bcontainer)->capabilities &
+        VFIO_IOMMU_CAP_MAP_MMIO;
+}
+
 bool vfio_container_add_section_window(VFIOContainer *bcontainer,
                                        MemoryRegionSection *section,
                                        Error **errp)

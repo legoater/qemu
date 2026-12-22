@@ -84,6 +84,8 @@ void vfio_address_space_insert(VFIOAddressSpace *space,
 int vfio_container_dma_map(VFIOContainer *bcontainer,
                            hwaddr iova, uint64_t size,
                            void *vaddr, bool readonly, MemoryRegion *mr);
+bool vfio_container_can_import_dmabuf(const VFIOContainer *bcontainer);
+bool vfio_container_can_map_mmio(const VFIOContainer *bcontainer);
 int vfio_container_dma_unmap(VFIOContainer *bcontainer,
                              hwaddr iova, uint64_t size,
                              IOMMUTLBEntry *iotlb, bool unmap_all);
@@ -118,8 +120,36 @@ vfio_container_get_page_size_mask(const VFIOContainer *bcontainer)
 #define TYPE_VFIO_IOMMU_IOMMUFD TYPE_VFIO_IOMMU "-iommufd"
 #define TYPE_VFIO_IOMMU_USER TYPE_VFIO_IOMMU "-user"
 
+/*
+ * Container capabilities, exposed in VFIOIOMMUClass::capabilities.
+ *
+ * These describe how this IOMMU backend establishes DMA mappings,
+ * independently of the device transport. They cover the import
+ * side only: what a device can *export* is not declared here but
+ * probed at realize by the VFIO_DEVICE_FEATURE_DMA_BUF GET.
+ */
+#define VFIO_IOMMU_CAP_IMPORT_DMABUF  (1ULL << 0)
+#define VFIO_IOMMU_CAP_MAP_MMIO       (1ULL << 1)
+
 struct VFIOIOMMUClass {
     ObjectClass parent_class;
+
+    /**
+     * @capabilities:
+     *
+     * Bitmask of VFIO_IOMMU_CAP_* flags: what this backend can do.
+     *
+     * VFIO_IOMMU_CAP_IMPORT_DMABUF: can map from an imported dma-buf
+     * fd (IOMMU_IOAS_MAP_FILE). iommufd only. The kernel support is
+     * probed at realize by the dma-buf GET.
+     *
+     * VFIO_IOMMU_CAP_MAP_MMIO: can map MMIO BAR regions natively
+     * (legacy VFIO IOMMU Type1, vfio-user). iommufd cannot.
+     *
+     * A backend declaring neither cannot map BAR regions : the DMA
+     * policy sets their skip-iommu-map flag at realize.
+     */
+    uint64_t capabilities;
 
     /**
      * @setup

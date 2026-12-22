@@ -336,6 +336,7 @@ static void vfio_iommu_user_class_init(ObjectClass *klass, const void *data)
 {
     VFIOIOMMUClass *vioc = VFIO_IOMMU_CLASS(klass);
 
+    vioc->capabilities |= VFIO_IOMMU_CAP_MAP_MMIO;
     vioc->setup = vfio_user_setup;
     vioc->listener_begin = vfio_user_listener_begin,
     vioc->listener_commit = vfio_user_listener_commit,
