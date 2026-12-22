@@ -23,10 +23,12 @@
 
 #include "hw/vfio/vfio-region.h"
 #include "hw/vfio/vfio-device.h"
+#include "hw/vfio/vfio-container.h"
 #include "hw/core/hw-error.h"
 #include "trace.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
+#include "qom/object.h"
 #include "qemu/units.h"
 #include "monitor/monitor.h"
 #include "system/ramblock.h"
@@ -304,18 +306,20 @@ static void vfio_subregion_unmap(VFIORegion *region, int index)
     region->mmaps[index].mmap = NULL;
 }
 
-static bool vfio_region_create_dma_buf(VFIORegion *region, Error **errp)
+/*
+ * Export the region's sparse mmap layout as a single dma-buf and
+ * record the fd in each area's RAMBlock, so that the container can
+ * import it when it establishes the DMA mappings.
+ *
+ * Returns 0 on success and -errno otherwise.
+ */
+static int vfio_region_create_dma_buf(VFIORegion *region)
 {
     g_autofree struct vfio_device_feature *feature = NULL;
     VFIODevice *vbasedev = region->vbasedev;
     struct vfio_device_feature_dma_buf *dma_buf;
     size_t total_size;
     int i, ret;
-
-    /* Check if backend supports DMA-BUF creation */
-    if (!(vbasedev->io_ops->capabilities & VFIO_IO_CAP_DMA_BUF)) {
-        return true;
-    }
 
     total_size = sizeof(*feature) + sizeof(*dma_buf) +
                  sizeof(struct vfio_region_dma_range) * region->nr_mmaps;
@@ -339,15 +343,7 @@ static bool vfio_region_create_dma_buf(VFIORegion *region, Error **errp)
 
     ret = vfio_device_get_feature(vbasedev, feature);
     if (ret < 0) {
-        if (ret == -ENOTTY) {
-            warn_report_once("VFIO dma-buf not supported in kernel, "
-                             "using mmap fallback, P2P DMA will not work");
-            return true;
-        }
-        error_setg_errno(errp, -ret, "%s: dma-buf unavailable, "
-                         "using mmap fallback, P2P DMA will not work",
-                         memory_region_name(region->mem));
-        return false;
+        return ret;
     }
 
     /* The region owns the fd from now on; closed in vfio_region_finalize */
@@ -365,13 +361,62 @@ static bool vfio_region_create_dma_buf(VFIORegion *region, Error **errp)
                                  region->mmaps[i].offset,
                                  region->mmaps[i].size);
     }
-    return true;
+    return 0;
 }
 
-int vfio_region_mmap(VFIORegion *region)
+/*
+ * Decide at realize how the sparse mmap areas will be DMA-mapped
+ */
+static void vfio_region_dma_policy(VFIORegion *region)
+{
+    VFIODevice *vbasedev = region->vbasedev;
+    VFIOContainer *bcontainer = vbasedev->bcontainer;
+    g_autofree char *reason = NULL;
+    int i, ret;
+
+    if (!bcontainer) {
+        return;
+    }
+
+    if (!vfio_container_can_import_dmabuf(bcontainer)) {
+        if (vfio_container_can_map_mmio(bcontainer)) {
+            return;
+        }
+        /*
+         * The backend class declares neither cap: a QEMU bug, not
+         * a device limitation.
+         */
+        reason = g_strdup_printf("container type %s declares no DMA "
+                                 "mapping capability, this is a QEMU bug",
+                                 object_get_typename(OBJECT(bcontainer)));
+    } else {
+        ret = vfio_region_create_dma_buf(region);
+        if (!ret) {
+            return;
+        }
+        reason = g_strdup_printf("dma-buf export failed (%s)",
+                                 strerror(-ret));
+    }
+
+    /*
+     * No way to map these areas: the listener must skip them.
+     * Guest access still goes through the region mmap and works;
+     * only peer-to-peer DMA is lost.
+     */
+    for (i = 0; i < region->nr_mmaps; i++) {
+        memory_region_set_skip_iommu_map(&region->mmaps[i].mem, true);
+    }
+
+    warn_report_once("vfio: %s: %s: BAR MMIO will not be mapped in the "
+                     "IOMMU, peer-to-peer DMA is unavailable",
+                     vbasedev->name, reason);
+    trace_vfio_region_dmabuf_fail(vbasedev->name,
+                                  memory_region_name(region->mem), reason);
+}
+
+int vfio_region_mmap(VFIORegion *region, bool setup_dma_policy)
 {
     void *map_base, *map_align;
-    Error *local_err = NULL;
     int i, ret, prot = 0;
     off_t map_offset = 0;
     size_t align;
@@ -475,8 +520,8 @@ int vfio_region_mmap(VFIORegion *region)
         munmap(map_align + map_offset, region->size - map_offset);
     }
 
-    if (!vfio_region_create_dma_buf(region, &local_err)) {
-        warn_report_err_once(local_err);
+    if (setup_dma_policy) {
+        vfio_region_dma_policy(region);
     }
 
     return 0;

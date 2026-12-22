@@ -369,7 +369,7 @@ static void vfio_bar_register(VFIOPCIDevice *vdev, int nr)
     if (bar->region.size) {
         memory_region_add_subregion(bar->mr, 0, bar->region.mem);
 
-        if (vfio_region_mmap(&bar->region)) {
+        if (vfio_region_mmap(&bar->region, true)) {
             error_report("Failed to mmap %s BAR %d. Performance may be slow",
                          vdev->vbasedev.name, nr);
         }

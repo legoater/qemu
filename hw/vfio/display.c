@@ -456,7 +456,7 @@ static bool vfio_display_region_update(void *opaque)
             error_report_err(error);
             goto err;
         }
-        ret = vfio_region_mmap(&dpy->region.buffer);
+        ret = vfio_region_mmap(&dpy->region.buffer, false);
         if (ret != 0) {
             error_report("%s: vfio_region_mmap(%d): %s", __func__,
                          plane.region_index, strerror(-ret));

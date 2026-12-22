@@ -42,7 +42,14 @@ uint64_t vfio_region_read(void *opaque,
                           hwaddr addr, unsigned size);
 int vfio_region_setup(Object *obj, VFIODevice *vbasedev, VFIORegion *region,
                       int index, const char *name, Error **errp);
-int vfio_region_mmap(VFIORegion *region);
+/*
+ * vfio_region_mmap: mmap the sparse areas of a region.
+ *
+ * @setup_dma_policy: when true, record the BAR DMA mapping policy
+ * on the areas (see vfio_region_dma_policy()).  Callers whose
+ * regions never enter an address space pass false.
+ */
+int vfio_region_mmap(VFIORegion *region, bool setup_dma_policy);
 void vfio_region_unmap(VFIORegion *region);
 void vfio_region_mmaps_set_enabled(VFIORegion *region, bool enabled);
 void vfio_region_exit(VFIORegion *region);
