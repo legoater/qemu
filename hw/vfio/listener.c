@@ -160,6 +160,18 @@ static void vfio_iommu_map_notify(IOMMUNotifier *n, IOMMUTLBEntry *iotlb)
             error_report_err(local_err);
             goto out;
         }
+        /*
+         * The region_add path records the mapping policy on the
+         * memory region; the IOTLB notifier must obey it too, or an
+         * area known to be unmappable gets another mapping
+         * attempt (and another failure) here.
+         */
+        if (memory_region_skip_iommu_map(mr)) {
+            trace_vfio_listener_region_skip_dma_map(memory_region_name(mr),
+                                                    iova,
+                                                    iotlb->addr_mask + 1);
+            goto out;
+        }
         vaddr = memory_region_get_ram_ptr(mr) + xlat;
         read_only = !(iotlb->perm & IOMMU_WO) || mr->readonly;
 
