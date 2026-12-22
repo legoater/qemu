@@ -481,23 +481,18 @@ VFIORamDiscardListener *vfio_find_ram_discard_listener(
 
 /*
  * MMIO region mapping failures are not fatal but in this case PCI
- * peer-to-peer transactions are broken. Report such failures once
- * and keep going.
+ * peer-to-peer transactions are broken. The realize-time DMA policy
+ * sets the skip-iommu-map flag on areas known to be unmappable,
+ * but some backends still fail at map time. Report such failures
+ * once and keep going.
  */
 static bool vfio_listener_nonfatal_map_error(MemoryRegionSection *section,
                                              Error *err)
 {
-    VFIODevice *vbasedev;
-
     if (!memory_region_is_ram_device(section->mr)) {
         return false;
     }
 
-    vbasedev = vfio_get_vfio_device(memory_region_owner(section->mr));
-    if (vfio_pci_from_vfio_device(vbasedev)) {
-        error_append_hint(&err, "%s: PCI peer-to-peer transactions "
-                          "on BARs are not supported.\n", vbasedev->name);
-    }
     warn_report_err_once(err);
     return true;
 }
