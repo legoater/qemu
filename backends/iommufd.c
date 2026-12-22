@@ -233,11 +233,6 @@ int iommufd_backend_map_dma(IOMMUFDBackend *be, uint32_t ioas_id, hwaddr iova,
                                   vaddr, readonly, ret);
     if (ret) {
         ret = -errno;
-
-        /* TODO: Not support mapping hardware PCI BAR region for now. */
-        if (errno == EFAULT) {
-            warn_report("IOMMU_IOAS_MAP failed: %m, PCI BAR?");
-        }
     }
     return ret;
 }
@@ -271,11 +266,6 @@ int iommufd_backend_map_file_dma(IOMMUFDBackend *be, uint32_t ioas_id,
                                        readonly, ret);
     if (ret) {
         ret = -errno;
-
-        /* TODO: Not support mapping hardware PCI BAR region for now. */
-        if (errno == EFAULT) {
-            warn_report("IOMMU_IOAS_MAP_FILE failed: %m, PCI BAR?");
-        }
     }
     return ret;
 }
