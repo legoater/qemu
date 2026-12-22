@@ -313,7 +313,7 @@ static void vfio_subregion_unmap(VFIORegion *region, int index)
  *
  * Returns 0 on success and -errno otherwise.
  */
-static int vfio_region_create_dma_buf(VFIORegion *region)
+static int vfio_region_export_dma_buf(VFIORegion *region)
 {
     g_autofree struct vfio_device_feature *feature = NULL;
     VFIODevice *vbasedev = region->vbasedev;
@@ -390,7 +390,7 @@ static void vfio_region_dma_policy(VFIORegion *region)
                                  "mapping capability, this is a QEMU bug",
                                  object_get_typename(OBJECT(bcontainer)));
     } else {
-        ret = vfio_region_create_dma_buf(region);
+        ret = vfio_region_export_dma_buf(region);
         if (!ret) {
             return;
         }
