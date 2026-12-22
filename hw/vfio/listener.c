@@ -447,18 +447,6 @@ static void vfio_listener_commit(MemoryListener *listener)
     }
 }
 
-static void vfio_device_error_append(VFIODevice *vbasedev, Error **errp)
-{
-    /*
-     * MMIO region mapping failures are not fatal but in this case PCI
-     * peer-to-peer transactions are broken.
-     */
-    if (vfio_pci_from_vfio_device(vbasedev)) {
-        error_append_hint(errp, "%s: PCI peer-to-peer transactions "
-                          "on BARs are not supported.\n", vbasedev->name);
-    }
-}
-
 VFIORamDiscardListener *vfio_find_ram_discard_listener(
     VFIOContainer *bcontainer, const MemoryRegionSection *section)
 {
@@ -477,6 +465,29 @@ VFIORamDiscardListener *vfio_find_ram_discard_listener(
         /* does not return */
     }
     return vrdl;
+}
+
+/*
+ * MMIO region mapping failures are not fatal but in this case PCI
+ * peer-to-peer transactions are broken. Report such failures once
+ * and keep going.
+ */
+static bool vfio_listener_nonfatal_map_error(MemoryRegionSection *section,
+                                             Error *err)
+{
+    VFIODevice *vbasedev;
+
+    if (!memory_region_is_ram_device(section->mr)) {
+        return false;
+    }
+
+    vbasedev = vfio_get_vfio_device(memory_region_owner(section->mr));
+    if (vfio_pci_from_vfio_device(vbasedev)) {
+        error_append_hint(&err, "%s: PCI peer-to-peer transactions "
+                          "on BARs are not supported.\n", vbasedev->name);
+    }
+    warn_report_err_once(err);
+    return true;
 }
 
 static void vfio_listener_region_add(MemoryListener *listener,
@@ -516,7 +527,10 @@ void vfio_container_region_add(VFIOContainer *bcontainer,
 
     /* PPC64/pseries machine only */
     if (!vfio_container_add_section_window(bcontainer, section, &err)) {
-        goto mmio_dma_error;
+        if (vfio_listener_nonfatal_map_error(section, err)) {
+            return;
+        }
+        goto fail;
     }
 
     memory_region_ref(section->mr);
@@ -622,13 +636,7 @@ void vfio_container_region_add(VFIOContainer *bcontainer,
                    "0x%"HWADDR_PRIx", %p) = %d (%s)",
                    bcontainer, iova, int128_get64(llsize), vaddr, ret,
                    strerror(-ret));
-    mmio_dma_error:
-        if (memory_region_is_ram_device(section->mr)) {
-            /* Allow unexpected mappings not to be fatal for RAM devices */
-            VFIODevice *vbasedev =
-                vfio_get_vfio_device(memory_region_owner(section->mr));
-            vfio_device_error_append(vbasedev, &err);
-            warn_report_err_once(err);
+        if (vfio_listener_nonfatal_map_error(section, err)) {
             return;
         }
         goto fail;
